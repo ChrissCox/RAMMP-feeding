@@ -10,6 +10,8 @@ import cmath
 import math
 import random
 
+from feeding_deployment.utils.checkpoints import resolve_checkpoint
+
 try:
     import supervision as sv
     import torch
@@ -18,9 +20,14 @@ try:
     import torchvision.transforms as transforms
     from groundingdino.util.inference import Model
     from segment_anything import sam_model_registry, SamPredictor
-    PATH_TO_GROUNDED_SAM = '/home/isacc/Grounded-Segment-Anything'
-    PATH_TO_DEPTH_ANYTHING = '/home/isacc/Depth-Anything'
-    PATH_TO_SPAGHETTI_CHECKPOINTS = '/home/isacc/deployment_ws/src/feeding-deployment/src/feeding_deployment/actions/flair/spaghetti_checkpoints'
+    # External model clones / checkpoints (large, not vendored). Configurable via env;
+    # the /home/isacc defaults are the original dev paths -- override on the Jetson.
+    PATH_TO_GROUNDED_SAM = os.environ.get("FD_GROUNDED_SAM", "/home/isacc/Grounded-Segment-Anything")
+    PATH_TO_DEPTH_ANYTHING = os.environ.get("FD_DEPTH_ANYTHING", "/home/isacc/Depth-Anything")
+    PATH_TO_SPAGHETTI_CHECKPOINTS = os.environ.get(
+        "FD_FLAIR_CHECKPOINTS",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "spaghetti_checkpoints"),
+    )
     USE_EFFICIENT_SAM = False
 
     sys.path.append(PATH_TO_DEPTH_ANYTHING)
@@ -49,7 +56,10 @@ class BiteAcquisitionInference:
 
             # GroundingDINO config and checkpoint
             self.GROUNDING_DINO_CONFIG_PATH = PATH_TO_GROUNDED_SAM + "/GroundingDINO/groundingdino/config/GroundingDINO_SwinT_OGC.py"
-            self.GROUNDING_DINO_CHECKPOINT_PATH = PATH_TO_GROUNDED_SAM + "/groundingdino_swint_ogc.pth"
+            self.GROUNDING_DINO_CHECKPOINT_PATH = str(resolve_checkpoint(
+                PATH_TO_GROUNDED_SAM + "/groundingdino_swint_ogc.pth",
+                description="GroundingDINO weights (groundingdino_swint_ogc.pth)",
+                fetch_hint="Set FD_GROUNDED_SAM to your Grounded-Segment-Anything dir."))
 
             print("Initializing Grounding Dino")        
             # Building GroundingDINO inference model
@@ -63,7 +73,10 @@ class BiteAcquisitionInference:
             else:
                 # Segment-Anything checkpoint
                 SAM_ENCODER_VERSION = "vit_h"
-                SAM_CHECKPOINT_PATH = PATH_TO_GROUNDED_SAM + "/sam_vit_h_4b8939.pth"
+                SAM_CHECKPOINT_PATH = str(resolve_checkpoint(
+                    PATH_TO_GROUNDED_SAM + "/sam_vit_h_4b8939.pth",
+                    description="Segment-Anything weights (sam_vit_h_4b8939.pth)",
+                    fetch_hint="Set FD_GROUNDED_SAM to your Grounded-Segment-Anything dir."))
 
                 print("Initializing SAM")
                 # Building SAM Model and SAM Predictor
@@ -96,16 +109,27 @@ class BiteAcquisitionInference:
 
             torch.set_flush_denormal(True)
             checkpoint_dir = PATH_TO_SPAGHETTI_CHECKPOINTS
-            
+            _flair_hint = "Set FD_FLAIR_CHECKPOINTS to the dir holding the FLAIR food-net weights."
+
             self.minispanet = MiniSPANet(out_features=1)
             self.minispanet_crop_size = 100
-            checkpoint = torch.load('%s/spaghetti_ori_net.pth'%checkpoint_dir, map_location=self.DEVICE)
+            _ori_net = resolve_checkpoint(
+                os.path.join(checkpoint_dir, "spaghetti_ori_net.pth"),
+                description="FLAIR food_pos_ori_net (spaghetti_ori_net.pth)",
+                fetch_hint=_flair_hint,
+            )
+            checkpoint = torch.load(str(_ori_net), map_location=self.DEVICE)
             self.minispanet.load_state_dict(checkpoint)
             self.minispanet.eval()
             self.minispanet_transform = transforms.Compose([transforms.ToTensor()])
 
             self.seg_net = SegModel("FPN", "resnet34", in_channels=3, out_classes=1)
-            ckpt = torch.load('%s/spaghetti_seg_resnet.pth'%checkpoint_dir, map_location=self.DEVICE)
+            _seg_net = resolve_checkpoint(
+                os.path.join(checkpoint_dir, "spaghetti_seg_resnet.pth"),
+                description="FLAIR spaghetti segmentation (spaghetti_seg_resnet.pth)",
+                fetch_hint=_flair_hint,
+            )
+            ckpt = torch.load(str(_seg_net), map_location=self.DEVICE)
             self.seg_net.load_state_dict(ckpt)
             self.seg_net.eval()
             self.seg_net.to(self.DEVICE)

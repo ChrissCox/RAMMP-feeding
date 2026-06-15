@@ -27,6 +27,8 @@ from skimage.transform import (
 )
 from tqdm import tqdm
 
+from feeding_deployment.utils.checkpoints import resolve_checkpoint
+
 plt.switch_backend("agg")
 
 # ignore warnings
@@ -53,9 +55,31 @@ class HeadPerception:
 
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        # run DECA
+        # run DECA. The model weights (deca_model.tar, FLAME generic_model.pkl) are NOT
+        # vendored; resolve them with clear errors + env overrides before constructing
+        # DECA, so a missing weight fails loudly here instead of deep inside torch.load.
         deca_cfg.model.use_tex = False
         deca_cfg.rasterizer_type = "pytorch3d"
+        _deca_fetch = (
+            "Fetch with head_perception/DECA/fetch_data.sh, or set FD_DECA_MODEL / "
+            "FD_FLAME_MODEL to the weight locations. Weights are not vendored."
+        )
+        deca_cfg.pretrained_modelpath = str(
+            resolve_checkpoint(
+                deca_cfg.pretrained_modelpath,
+                env_var="FD_DECA_MODEL",
+                description="DECA model weights (deca_model.tar)",
+                fetch_hint=_deca_fetch,
+            )
+        )
+        deca_cfg.model.flame_model_path = str(
+            resolve_checkpoint(
+                deca_cfg.model.flame_model_path,
+                env_var="FD_FLAME_MODEL",
+                description="FLAME model (generic_model.pkl)",
+                fetch_hint=_deca_fetch,
+            )
+        )
         self.deca = DECA(config=deca_cfg, device=self.device)
 
         self.face_detector_model = detectors.FAN()
