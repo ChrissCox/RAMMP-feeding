@@ -70,16 +70,19 @@ robot = [
     "playsound",      # audio playback (misc/speak)
 ]
 
-# RealSense D435if camera driver. NOTE: the aarch64 pyrealsense2 wheel may be
-# unavailable on PyPI for the Jetson; if so, build librealsense from source (with
-# the Python binding) or install NVIDIA's package, and add udev rules on the host.
+# RealSense D435if camera driver. The aarch64 / cp310 manylinux wheel IS on PyPI
+# (verified on this JetPack 6 / Py3.10 / L4T r36.4 host), so `pip install pyrealsense2`
+# works -- no source build needed. Still needs udev rules + a USB3 connection on the
+# host (see docs/packaging.md).
 camera = ["pyrealsense2"]
 
-# Kinova Gen3 arm. The Kortex SDK (`kortex_api`) is NOT on PyPI -- install its wheel
-# out-of-band from Kinova (and note their prebuilt wheels are typically x86_64 / older
-# Python, so the Jetson aarch64 + py3.10 path may need a source/manual install).
-# Only the compatibility pin is declared here.
-arm = ["protobuf==3.19.0"]
+# Kinova Gen3 arm. The Kortex SDK (`kortex_api`) is NOT on PyPI but is a PURE-PYTHON
+# (arch-independent) wheel -- it works on aarch64 + Py3.10; install it out-of-band from
+# Kinova Artifactory:  pip install --no-deps kortex_api-2.6.0.post3-py3-none-any.whl
+# Its wheel hard-pins protobuf==3.5.1 (broken on Py3.10), so we pin a working protobuf
+# here instead -- kortex's old generated _pb2 files need the <3.21 line -- plus
+# `deprecated` (a kortex runtime dep). See docs/packaging.md.
+arm = ["protobuf>=3.19,<3.21", "deprecated"]
 
 # Head/face + point-cloud perception. The DECA model SOURCE is vendored into
 # perception/head_perception/DECA/ (not pip-installable); these are its pip deps.

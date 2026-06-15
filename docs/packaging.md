@@ -48,9 +48,49 @@ pip install -e ".[sim,dev]"
 # lint/format/test entrypoints: run_ci_checks.sh, run_autoformat.sh
 ```
 
+## Hardware drivers on the Jetson (verified on this host)
+
+Both driver installs were verified empirically on the target (JetPack 6 / L4T r36.4 /
+Python 3.10 / aarch64).
+
+**Camera (`pyrealsense2`)** — an official aarch64/cp310 wheel is on PyPI, so the
+`camera` extra installs directly:
+
+```bash
+pip install -e ".[camera]"        # pulls pyrealsense2 (aarch64 cp310 wheel)
+```
+
+Host prerequisites: udev rules (`99-realsense-libusb.rules`, usually already present)
+and a real USB3 connection. The `RealSenseClient`
+(`feeding_deployment.perception.realsense_client`) opens the D435if at 640x480, aligns
+depth to color, and emits BGR uint8 + float32-mm depth + a `.K` intrinsics object;
+`MockRealSenseClient` / `open_camera(mock=True)` give a hardware-free path for tests.
+
+**Arm (`kortex_api`)** — pure-Python wheel, not on PyPI. The `arm` extra only pins the
+protobuf/deprecated runtime deps; install the SDK out-of-band:
+
+```bash
+pip install -e ".[arm]"           # protobuf>=3.19,<3.21 + deprecated
+curl -L -o kortex_api-2.6.0.post3-py3-none-any.whl \
+  "https://artifactory.kinovaapps.com/artifactory/generic-public/kortex/API/2.6.0/kortex_api-2.6.0.post3-py3-none-any.whl"
+pip install --no-deps kortex_api-2.6.0.post3-py3-none-any.whl
+```
+
+`--no-deps` is required: the wheel hard-pins `protobuf==3.5.1`, which is broken on
+Python 3.10 (`collections.MutableMapping`); the `arm` extra's `protobuf>=3.19,<3.21`
+is what actually works (stay `<3.21` — the old generated `_pb2` files break on 4.x).
+
+The arm RPC (`ArmManager` BaseManager) is loopback by default on the Jetson
+(`FD_ARM_RPC_HOST`, default `127.0.0.1`); the Kinova itself is reached over Kortex at
+`192.168.1.10:10000`. For no-hardware bring-up / CI, run the FakeArm server
+(`python -m feeding_deployment.control.robot_controller.fake_arm_server`) instead of
+`arm_server.py` (which constructs `KinovaArm()` and connects to the real robot at import).
+
 ## Validation done
 
 Editable install + `pip wheel` both succeed offline-of-hardware; the wheel carries
 all 130 modules, 241 asset files (URDF/meshes/textures), and `simulation/configs/
-wheelchair.yaml`. Actual dependency resolution of the `sim` extra (the git-URL deps)
-is exercised by the step-3 no-hardware smoke test.
+wheelchair.yaml`. The no-hardware test suite (`tests/`) covers: package import,
+ROS-free simulation + headless scene build, the RealSense client contract (mock +
+`pixel2World`), and the arm RPC path (FakeArm server in a subprocess, e-stop latching)
+-- all without the Kinova or a camera.
