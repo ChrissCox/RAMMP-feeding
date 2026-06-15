@@ -1,61 +1,71 @@
+"""Polls the physical transfer button and reports presses to the shared SafetyState bus
+over the ArmManager RPC (no ROS).
 
-import time
+The button hardware (audio-jack edge detection via pyaudio) is unchanged; the ROS Bool
+publisher on /transfer_button is replaced by SafetyState.report_transfer_button().
+"""
+
 import argparse
+import time
+
 import pyaudio
 
-try:
-    import rospy
-    from std_msgs.msg import Bool
-    ROSPY_IMPORTED = True
-except ModuleNotFoundError:
-    ROSPY_IMPORTED = False
-
+from feeding_deployment.control.robot_controller.arm_interface import (
+    ArmManager,
+    NUC_HOSTNAME,
+    ARM_RPC_PORT,
+    RPC_AUTHKEY,
+)
 from feeding_deployment.safety.button import Button
-BUTTON_CHECK_FREQUENCY = 100
+from feeding_deployment.safety.safety_state import register_safety_client
+
+BUTTON_CHECK_FREQUENCY = 100  # Hz
+
 
 class TransferButtonListener:
-    def __init__(self, button_id: int):
-
+    def __init__(self, button_id: int, safety_state=None):
         self.button = Button(button_id)
-        if ROSPY_IMPORTED:
-            self.button_pub = rospy.Publisher("/transfer_button", Bool, queue_size=1)
+        if safety_state is None:
+            register_safety_client()
+            self.manager = ArmManager(
+                address=(NUC_HOSTNAME, ARM_RPC_PORT), authkey=RPC_AUTHKEY
+            )
+            self.manager.connect()
+            self._safety_state = self.manager.SafetyState()
         else:
-            self.button_pub = None
+            self.manager = None
+            self._safety_state = safety_state
+        self._stop = False
 
     def run(self):
-        if not ROSPY_IMPORTED:
-            return
-        while not rospy.is_shutdown():
+        period = 1.0 / BUTTON_CHECK_FREQUENCY
+        while not self._stop:
             start_time = time.time()
-            button_pressed = self.button.check()
-
-            if button_pressed:
+            if self.button.check():
                 print("Transfer button pressed")
-                self.button_pub.publish(Bool(data=button_pressed))
+                self._safety_state.report_transfer_button()
                 self.button.reset()
-                
-            time.sleep(max(0, 1.0/BUTTON_CHECK_FREQUENCY - (time.time() - start_time)))
+            time.sleep(max(0.0, period - (time.time() - start_time)))
+
+    def stop(self):
+        self._stop = True
+
+
+def _list_input_devices():
+    audio = pyaudio.PyAudio()
+    for i in range(audio.get_device_count()):
+        info = audio.get_device_info_by_index(i)
+        if info["maxInputChannels"] > 0:
+            print(f"Device {i}: {info['name']}")
+
 
 if __name__ == "__main__":
-
     parser = argparse.ArgumentParser()
     parser.add_argument("--button_id", type=int)
-
     args = parser.parse_args()
 
     if args.button_id is None:
-        audio = pyaudio.PyAudio()
-        device_indices = []
-        for i in range(audio.get_device_count()):
-            device_info = audio.get_device_info_by_index(i)
-            if device_info["maxInputChannels"] > 0:  # Only consider input devices
-                device_indices.append(i)
-                print(f"Device {i}: {device_info['name']}")
-        raise ValueError("Please provide the input device index")
-    
-    if ROSPY_IMPORTED:
-        rospy.init_node("transfer_button_listener")
-        estop_publisher = TransferButtonListener(button_id=args.button_id)
-        estop_publisher.run()
-    else:
-        print("ROS not available")
+        _list_input_devices()
+        raise ValueError("Please provide the input device index (--button_id)")
+
+    TransferButtonListener(button_id=args.button_id).run()

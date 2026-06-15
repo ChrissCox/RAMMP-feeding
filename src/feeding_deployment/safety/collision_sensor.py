@@ -1,104 +1,101 @@
-"""
-This senses a collision in the robot arm using joint force torque sensing
-"""
-try:
-    import rospy
-    from std_msgs.msg import Bool
-    from sensor_msgs.msg import JointState
-    ROSPY_IMPORTED = True
-except ModuleNotFoundError:
-    ROSPY_IMPORTED = False
+"""Senses arm collisions via joint force/torque vs a Pinocchio inverse-dynamics model.
 
-import os
-import math
-import numpy as np
+De-ROSed: instead of subscribing to /robot_joint_states and publishing /collision_free,
+it polls arm state from the ArmInterface RPC (the joint-state source) and reports the
+collision-free result to the shared SafetyState bus. The enable flag is read from
+SafetyState. The Pinocchio collision math (sense_collisions) is unchanged.
+"""
+
+from __future__ import annotations
+
 import argparse
+import math
+import os
+import time
 from pathlib import Path
+
+import numpy as np
 import pinocchio as pin
 from pybullet_helpers.joint import JointPositions, JointVelocities
 
-class CollisionSensor:
-    """See docstring above."""
+from feeding_deployment.control.robot_controller.arm_interface import (
+    ArmManager,
+    NUC_HOSTNAME,
+    ARM_RPC_PORT,
+    RPC_AUTHKEY,
+)
+from feeding_deployment.safety.safety_state import register_safety_client
 
-    # Threshold for collision detection
+COLLISION_SENSOR_FREQUENCY = 100  # Hz (polls the arm RPC; was joint-state-driven)
+
+
+class CollisionSensor:
+    """See module docstring."""
+
     COLLISION_THRESHOLD = 100.0
 
-    def __init__(self):
-
+    def __init__(self, arm_interface=None, safety_state=None):
         self._print_once = True
-        self.file_path = Path(__file__).parent.parent / "control" / "robot_controller" / "urdfs"
-        self.file_path = str(self.file_path)
+        self.file_path = str(
+            Path(__file__).parent.parent / "control" / "robot_controller" / "urdfs"
+        )
         self.model = pin.buildModelFromUrdf(
             os.path.join(self.file_path, "gen3_robotiq_2f_85.urdf")
         )
         self.data = self.model.createData()
         self.q_pin = np.zeros(self.model.nq)
 
-        self._disable_collision_sensor = False
-
-        if ROSPY_IMPORTED:
-            self._collision_pub = rospy.Publisher("/collision_free", Bool, queue_size=1)
-            self._joint_state_sub = rospy.Subscriber(
-                "/robot_joint_states", JointState, self._joint_state_callback
+        if arm_interface is not None and safety_state is not None:
+            self.manager = None
+            self._arm_interface = arm_interface
+            self._safety_state = safety_state
+        else:
+            ArmManager.register("ArmInterface")
+            register_safety_client()
+            self.manager = ArmManager(
+                address=(NUC_HOSTNAME, ARM_RPC_PORT), authkey=RPC_AUTHKEY
             )
+            self.manager.connect()
+            self._arm_interface = self.manager.ArmInterface()
+            self._safety_state = self.manager.SafetyState()
+        self._stop = False
 
-            self._disable_collision_sensor_sub = rospy.Subscriber(
-                "/disable_collision_sensor", Bool, self._disable_collision_sensor_callback
-            )
-        else:
-            self._collision_pub = None
-            self._joint_state_sub = None
-            self._disable_collision_sensor_sub = None
+    def step(self) -> None:
+        """One detection cycle: read arm state, report collision-free to SafetyState."""
+        if not self._safety_state.is_collision_sensor_enabled():
+            self._safety_state.report_collision_free(True)
+            return
 
-    def _disable_collision_sensor_callback(self, msg: "Bool") -> None:
-        if msg.data:
-            print("Collision sensor disabled")
-        else:
-            print("Collision sensor enabled")
-        self._disable_collision_sensor = msg.data
+        state = self._arm_interface.get_state()
+        has_collision = self.sense_collisions(
+            state["position"], state["velocity"], state["effort"]
+        )
+        self._safety_state.report_collision_free(not has_collision)
+        if has_collision and self._print_once:
+            print("Collision detected by CollisionSensor")
+            self._print_once = False
 
-    def _joint_state_callback(self, joint_state_msg: "JointState") -> None:
-        # Convert joint state message into JointPositions.
-        assert joint_state_msg.name == [
-            "joint_1",
-            "joint_2",
-            "joint_3",
-            "joint_4",
-            "joint_5",
-            "joint_6",
-            "joint_7",
-            "finger_joint",
-        ]
-        assert len(joint_state_msg.position)
-        joint_pos = list(joint_state_msg.position)
-        joint_vel = list(joint_state_msg.velocity)
-        joint_tau = list(joint_state_msg.effort)
-        assert len(joint_pos) == 8, "Expected 8 joint positions"
-        assert len(joint_vel) == 8, "Expected 8 joint velocities"
-        assert len(joint_tau) == 8, "Expected 8 joint torques"
-        
-        if not self._disable_collision_sensor:
-            has_collision = self.sense_collisions(joint_pos, joint_vel, joint_tau)
-            self._collision_pub.publish(Bool(data=not has_collision))
-            if has_collision and self._print_once:
-                print("Collision detected by CollisionSensor")
-                self._print_once = False
-        else:
-            self._collision_pub.publish(Bool(data=True))
+    def run(self) -> None:
+        period = 1.0 / COLLISION_SENSOR_FREQUENCY
+        while not self._stop:
+            start = time.time()
+            self.step()
+            time.sleep(max(0.0, period - (time.time() - start)))
 
-    # Todo: Add JointTorques to pybullet_helpers.joint 
-    def sense_collisions(self, joint_positions: JointPositions, joint_velocities: JointVelocities, torque_readings: JointPositions) -> bool:
-        """Senses collisions with environment."""
-        
-        # print("joint_positions: ", joint_positions)
-        # print("joint_velocities: ", joint_velocities)
-        # print("torque_readings: ", torque_readings)
+    def stop(self) -> None:
+        self._stop = True
 
+    def sense_collisions(
+        self,
+        joint_positions: JointPositions,
+        joint_velocities: JointVelocities,
+        torque_readings: JointPositions,
+    ) -> bool:
+        """Senses collisions with the environment (Pinocchio RNEA vs measured torque)."""
         if np.linalg.norm(torque_readings) < 1e-6:
-            # No torque readings means joint compliant mode is on
+            # No torque readings means joint compliant mode is on.
             return False
 
-        # Pinocchio joint configuration
         q_pin = np.array(
             [
                 math.cos(joint_positions[0]),
@@ -123,20 +120,9 @@ class CollisionSensor:
         error = np.abs(torque_reading - torque_model)
         max_error = np.max(error)
 
-        # Very high error means collision, otherwise model error
-        if max_error > self.COLLISION_THRESHOLD:
-            return True
-        
-        return False
-    
+        return bool(max_error > self.COLLISION_THRESHOLD)
+
+
 if __name__ == "__main__":
-
-    if ROSPY_IMPORTED:
-        parser = argparse.ArgumentParser()
-        args = parser.parse_args()
-
-        rospy.init_node("collision_sensor")
-        monitor = CollisionSensor()
-        rospy.spin()
-    else:
-        print("ROS not available")
+    argparse.ArgumentParser().parse_args()
+    CollisionSensor().run()
