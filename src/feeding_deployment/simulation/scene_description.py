@@ -67,27 +67,36 @@ class SceneDescription:
     transfer_type: str
 
     # Robot constants
-    home_pos: JointPositions
+    # NOTE: the kw_only fields defaulted to None below were added 2026-04 (extended
+    # manipulation scenes) but are absent from older scene configs such as
+    # wheelchair.yaml. They are kw_only so they can carry defaults while the surrounding
+    # fields stay required (avoiding a "non-default follows default" error), and are only
+    # consumed by specific actions. Supply them in the scene YAML before running the
+    # action that needs them.
+    home_pos: JointPositions = field(default=None, kw_only=True)  # open_door / pick_plate
     initial_joints: JointPositions
     retract_pos: JointPositions
-    back_retract_pos: JointPositions
-    retract_utensil_forward_pos: JointPositions
+    back_retract_pos: JointPositions = field(default=None, kw_only=True)
+    retract_utensil_forward_pos: JointPositions = field(default=None, kw_only=True)
 
-    microwave_closeup_gaze_pos: JointPositions
+    microwave_closeup_gaze_pos: JointPositions = field(default=None, kw_only=True)
 
     # Fridge
-    fridge_door_staging_pos: JointPositions
-    fridge_door_gaze_pos: JointPositions
-    fridge_door_intermediate_restract_pos: JointPositions
+    fridge_door_staging_pos: JointPositions = field(default=None, kw_only=True)
+    fridge_door_gaze_pos: JointPositions = field(default=None, kw_only=True)
+    fridge_door_intermediate_restract_pos: JointPositions = field(default=None, kw_only=True)
 
     # Feeding task constants
-    plate_gaze_pos: JointPositions
+    plate_gaze_pos: JointPositions = field(default=None, kw_only=True)  # run.py
     above_plate_pos: JointPositions
     before_transfer_pos: JointPositions
-    drink_before_transfer_pos: JointPositions
-    absolute_before_transfer_pos: JointPositions
+    # drink_before_transfer_pos / absolute_before_transfer_pos / plate_staging_pos are
+    # used by the tool/transfer path (pick_tool/stow_tool/transfer_tool); None is only a
+    # build-time placeholder -- provide real values in the scene YAML for those tasks.
+    drink_before_transfer_pos: JointPositions = field(default=None, kw_only=True)
+    absolute_before_transfer_pos: JointPositions = field(default=None, kw_only=True)
     before_transfer_pose: Pose
-    drink_before_transfer_pose: Pose
+    drink_before_transfer_pose: Pose = field(default=None, kw_only=True)
 
     # Utensil mount constants
     utensil_inside_mount: Pose
@@ -110,7 +119,7 @@ class SceneDescription:
     wipe_above_mount_pos: JointPositions
 
     # Plate constants
-    plate_staging_pos: JointPositions
+    plate_staging_pos: JointPositions = field(default=None, kw_only=True)  # pick_tool / stow_tool
     plate_delta_xy: tuple[float, float] = (0.0, 0.0)
     drink_delta_xy: tuple[float, float] = (0.0, 0.0)
 
