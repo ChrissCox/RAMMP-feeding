@@ -5,6 +5,7 @@
 # non-real-time process to avoid interfering with the real-time low-level
 # control and causing latency spikes.
 
+import os
 import queue
 import time
 import threading
@@ -13,9 +14,17 @@ from pathlib import Path
 import numpy as np
 from multiprocess.managers import BaseManager as MPBaseManager
 
-RPC_AUTHKEY = b"secret-key"
-NUC_HOSTNAME = "192.168.1.3"
-ARM_RPC_PORT = 5000
+# The arm RPC (BaseManager) is an inter-process bus BETWEEN processes on the host that
+# owns the arm. On the single-Jetson deployment that host is the Jetson itself (the arm
+# is reached separately over Kortex at 192.168.1.10), so the default is loopback -- there
+# is no NUC. Override via env for split/legacy topologies (e.g. FD_ARM_RPC_HOST=192.168.1.3).
+RPC_AUTHKEY = os.environ.get("FD_ARM_RPC_AUTHKEY", "secret-key").encode()
+ARM_RPC_HOST = os.environ.get("FD_ARM_RPC_HOST", "127.0.0.1")
+ARM_RPC_PORT = int(os.environ.get("FD_ARM_RPC_PORT", "5000"))
+# Backwards-compatible alias (was the hardcoded NUC IP). Existing importers
+# (arm_server, arm_client, watchdog, bulldog, joint_states_publisher, preset_actions)
+# read NUC_HOSTNAME, so keep it pointing at ARM_RPC_HOST.
+NUC_HOSTNAME = ARM_RPC_HOST
 
 class ArmInterface:
     def __init__(self, arm_instance):
@@ -31,8 +40,12 @@ class ArmInterface:
         self.emergency_stop_active = False
         self.controller = None
 
-        # log file
-        self.log_file = Path(__file__).parent / "safety_log" / "arm_commands_log.txt"
+        # log file. Defaults to the in-tree safety_log/ dir (back-compat) but is
+        # overridable via FD_ARM_LOG_DIR so tests / installed deployments don't write
+        # into the package source tree. mkdir keeps non-editable installs working.
+        log_dir = Path(os.environ.get("FD_ARM_LOG_DIR", Path(__file__).parent / "safety_log"))
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log_file = log_dir / "arm_commands_log.txt"
         # clear log file and set time stamp
         with open(self.log_file, "w") as f:
             f.write(f"Log file created at {time.strftime('%Y-%m-%d %H:%M:%S')}\n")

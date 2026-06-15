@@ -3,6 +3,7 @@ import signal
 import sys
 from feeding_deployment.control.robot_controller.kinova import KinovaArm
 from feeding_deployment.control.robot_controller.arm_interface import ArmInterface, ArmManager, NUC_HOSTNAME, ARM_RPC_PORT, RPC_AUTHKEY
+from feeding_deployment.safety.safety_state import SafetyState, register_safety_server
 
 # Create a single instance of KinovaArm and ArmInterface
 kinova_arm_instance = KinovaArm()
@@ -10,6 +11,9 @@ arm_interface_instance = ArmInterface(kinova_arm_instance)
 
 # Register ArmInterface but return the existing instance
 ArmManager.register("ArmInterface", lambda: arm_interface_instance)
+
+# Register the shared safety bus on the same manager (single host owns arm + safety).
+register_safety_server(SafetyState())
 
 # Flag to check if the signal handler has been triggered
 signal_triggered = False
