@@ -29,8 +29,12 @@ from feeding_deployment.perception.head_perception.deca_perception import (
 )
 
 class HeadPerceptionROSWrapper:
-    def __init__(self, record_goal_pose=False):
+    def __init__(self, record_goal_pose=False, camera=None):
         # rospy.init_node("HeadPerception")
+
+        # Optional no-ROS camera source (a RealSenseClient-like object). When ROS is
+        # absent, get_camera_data() pulls frames from it (lazily opened if not injected).
+        self._camera = camera
 
         self.head_perception = HeadPerception(record_goal_pose)
 
@@ -126,6 +130,16 @@ class HeadPerceptionROSWrapper:
             self.camera_header = rgb_image_msg.header
 
     def get_camera_data(self):
+        if not ROSPY_IMPORTED:
+            # No-ROS path: source frames directly from the RealSense client instead of
+            # the ROS camera topics. Returns (color, info, depth, header) to match the
+            # ROS path and perception_interface's unpacking.
+            if self._camera is None:
+                from feeding_deployment.perception.realsense_client import open_camera
+
+                self._camera = open_camera()
+            color, depth, info = self._camera.get_frames()
+            return color, info, depth, info.header
         with self.camera_lock:
             return (
                 deepcopy(self.camera_color_data),
