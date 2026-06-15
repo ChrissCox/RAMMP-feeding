@@ -9,31 +9,43 @@ import math
 from scipy.spatial.transform import Rotation
 
 # ros imports
-import rospy
-import message_filters
-from sensor_msgs.msg import Image, CameraInfo
-from cv_bridge import CvBridge, CvBridgeError
-import tf2_ros
-from geometry_msgs.msg import Point, Pose
-from visualization_msgs.msg import MarkerArray, Marker
+try:
+    import rospy
+    import message_filters
+    from sensor_msgs.msg import Image, CameraInfo
+    from cv_bridge import CvBridge, CvBridgeError
+    import tf2_ros
+    from geometry_msgs.msg import Point, Pose
+    from visualization_msgs.msg import MarkerArray, Marker
+    from geometry_msgs.msg import TransformStamped
+    from geometry_msgs.msg import Pose as pose_msg
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError as e:
+    # print(f"ROS not imported: {e}")
+    ROSPY_IMPORTED = False
 
 from feeding_deployment.control.robot_controller.arm_client import ArmInterfaceClient
 from feeding_deployment.control.robot_controller.command_interface import CartesianCommand, JointCommand, CloseGripperCommand, OpenGripperCommand
-from geometry_msgs.msg import TransformStamped
 from collections import deque
 
 # from feeding_deployment.head_perception.ros_wrapper import HeadPerceptionROSWrapper
 
-from geometry_msgs.msg import Pose as pose_msg
-
 class TFInterface:
     def __init__(self):
-        self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
-        self.listener = tf2_ros.TransformListener(self.tfBuffer)
-        self.broadcaster = tf2_ros.TransformBroadcaster()
-        time.sleep(1.0)
+        if ROSPY_IMPORTED:
+            self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
+            self.listener = tf2_ros.TransformListener(self.tfBuffer)
+            self.broadcaster = tf2_ros.TransformBroadcaster()
+            time.sleep(1.0)
+        else:
+            self.tfBuffer = None
+            self.listener = None
+            self.broadcaster = None
 
     def updateTF(self, source_frame, target_frame, pose):
+
+        if not ROSPY_IMPORTED:
+            return
 
         t = TransformStamped()
 
@@ -54,6 +66,8 @@ class TFInterface:
         self.broadcaster.sendTransform(t)
 
     def get_frame_to_frame_transform(self, camera_info_data, frame_A = "base_link", target_frame = "camera_color_optical_frame"):
+        if not ROSPY_IMPORTED:
+            return None
         stamp = camera_info_data.header.stamp
         try:
             transform = self.tfBuffer.lookup_transform(
@@ -113,17 +127,27 @@ class DrinkPerception(TFInterface):
         self.turned_on = False
 
         self.num_perception_samples = num_perception_samples
-        self.bridge = CvBridge()
         self.aruco_pose_queues = {0: deque(maxlen=num_perception_samples), 1: deque(maxlen=num_perception_samples)}
-        self.aruco_pose_publisher =  rospy.Publisher("/aruco_pose", Pose, queue_size=10)
-        self.aruco_pose_publisher_0 = rospy.Publisher("/aruco_pose_0", Pose, queue_size=10)
-        self.aruco_pose_publisher_1 = rospy.Publisher("/aruco_pose_1", Pose, queue_size=10)
 
-        self.color_image_sub = message_filters.Subscriber('/camera/color/image_raw', Image)
-        self.camera_info_sub = message_filters.Subscriber('/camera/color/camera_info', CameraInfo)
-        self.depth_image_sub = message_filters.Subscriber('/camera/aligned_depth_to_color/image_raw', Image)
-        ts = message_filters.TimeSynchronizer([self.color_image_sub, self.camera_info_sub, self.depth_image_sub], 1)
-        ts.registerCallback(self.rgbdCallback)
+        if ROSPY_IMPORTED:
+            self.bridge = CvBridge()
+            self.aruco_pose_publisher =  rospy.Publisher("/aruco_pose", Pose, queue_size=10)
+            self.aruco_pose_publisher_0 = rospy.Publisher("/aruco_pose_0", Pose, queue_size=10)
+            self.aruco_pose_publisher_1 = rospy.Publisher("/aruco_pose_1", Pose, queue_size=10)
+
+            self.color_image_sub = message_filters.Subscriber('/camera/color/image_raw', Image)
+            self.camera_info_sub = message_filters.Subscriber('/camera/color/camera_info', CameraInfo)
+            self.depth_image_sub = message_filters.Subscriber('/camera/aligned_depth_to_color/image_raw', Image)
+            ts = message_filters.TimeSynchronizer([self.color_image_sub, self.camera_info_sub, self.depth_image_sub], 1)
+            ts.registerCallback(self.rgbdCallback)
+        else:
+            self.bridge = None
+            self.aruco_pose_publisher = None
+            self.aruco_pose_publisher_0 = None
+            self.aruco_pose_publisher_1 = None
+            self.color_image_sub = None
+            self.camera_info_sub = None
+            self.depth_image_sub = None
 
         super().__init__()
 
@@ -210,6 +234,8 @@ class DrinkPerception(TFInterface):
             self.update_aruco_pose(base_to_tag, markerID)
 
     def update_aruco_pose(self, aruco_pose_mat, markerID):
+        if not ROSPY_IMPORTED:
+            return
         aruco_pose = self.matrix_to_pose(aruco_pose_mat)
         marker_pub = {
             0: self.aruco_pose_publisher_0,
@@ -299,12 +325,15 @@ class DrinkPerception(TFInterface):
     
 if __name__ == '__main__':
 
-    # target_position = (0.61, -0.12, 0.6)
-    # target_orientation = (0.56, 0.37, 0.49, 0.55)
-    # cmd = CartesianCommand(target_position, target_orientation)
-    # robot_interface = ArmInterfaceClient()
-    # robot_interface.execute_command(cmd)
+    if ROSPY_IMPORTED:
+        # target_position = (0.61, -0.12, 0.6)
+        # target_orientation = (0.56, 0.37, 0.49, 0.55)
+        # cmd = CartesianCommand(target_position, target_orientation)
+        # robot_interface = ArmInterfaceClient()
+        # robot_interface.execute_command(cmd)
 
-    rospy.init_node('DrinkPerception')
-    drink_perception = DrinkPerception()
-    rospy.spin()
+        rospy.init_node('DrinkPerception')
+        drink_perception = DrinkPerception()
+        rospy.spin()
+    else:
+        print("ROS not available")

@@ -25,8 +25,6 @@ class CollisionSensor:
 
     def __init__(self):
 
-        assert ROSPY_IMPORTED, "ROS is required for CollisionSensor"
-
         self._print_once = True
         self.file_path = Path(__file__).parent.parent / "control" / "robot_controller" / "urdfs"
         self.file_path = str(self.file_path)
@@ -36,15 +34,21 @@ class CollisionSensor:
         self.data = self.model.createData()
         self.q_pin = np.zeros(self.model.nq)
 
-        self._collision_pub = rospy.Publisher("/collision_free", Bool, queue_size=1)
-        self._joint_state_sub = rospy.Subscriber(
-            "/robot_joint_states", JointState, self._joint_state_callback
-        )
-
         self._disable_collision_sensor = False
-        self._disable_collision_sensor_sub = rospy.Subscriber(
-            "/disable_collision_sensor", Bool, self._disable_collision_sensor_callback
-        )
+
+        if ROSPY_IMPORTED:
+            self._collision_pub = rospy.Publisher("/collision_free", Bool, queue_size=1)
+            self._joint_state_sub = rospy.Subscriber(
+                "/robot_joint_states", JointState, self._joint_state_callback
+            )
+
+            self._disable_collision_sensor_sub = rospy.Subscriber(
+                "/disable_collision_sensor", Bool, self._disable_collision_sensor_callback
+            )
+        else:
+            self._collision_pub = None
+            self._joint_state_sub = None
+            self._disable_collision_sensor_sub = None
 
     def _disable_collision_sensor_callback(self, msg: "Bool") -> None:
         if msg.data:
@@ -126,10 +130,13 @@ class CollisionSensor:
         return False
     
 if __name__ == "__main__":
-    
-    parser = argparse.ArgumentParser()
-    args = parser.parse_args()
 
-    rospy.init_node("collision_sensor")
-    monitor = CollisionSensor()
-    rospy.spin()
+    if ROSPY_IMPORTED:
+        parser = argparse.ArgumentParser()
+        args = parser.parse_args()
+
+        rospy.init_node("collision_sensor")
+        monitor = CollisionSensor()
+        rospy.spin()
+    else:
+        print("ROS not available")

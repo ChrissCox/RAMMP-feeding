@@ -12,22 +12,25 @@ from feeding_deployment.actions.flair.inference_class import FOOD_MODELS_IMPORTS
 import open3d as o3d
 
 # ros imports
-import rospy
-import message_filters
-from sensor_msgs.msg import Image, CameraInfo
-from cv_bridge import CvBridge, CvBridgeError
-import tf2_ros
-from geometry_msgs.msg import Point, Pose
-from visualization_msgs.msg import MarkerArray, Marker
+try:
+    import rospy
+    import message_filters
+    from sensor_msgs.msg import Image, CameraInfo
+    from cv_bridge import CvBridge, CvBridgeError
+    import tf2_ros
+    from geometry_msgs.msg import Point, Pose
+    from visualization_msgs.msg import MarkerArray, Marker
+    from geometry_msgs.msg import TransformStamped
+    from geometry_msgs.msg import Pose as pose_msg
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 
 from feeding_deployment.control.robot_controller.arm_client import ArmInterfaceClient
 from feeding_deployment.control.robot_controller.command_interface import CartesianCommand, JointCommand, CloseGripperCommand, OpenGripperCommand
-from geometry_msgs.msg import TransformStamped
 from collections import deque
 
 from feeding_deployment.perception.handle_perception.remote_molmo import RemoteMolmo
-
-from geometry_msgs.msg import Pose as pose_msg
 
 import supervision as sv
 import torch
@@ -40,12 +43,20 @@ PATH_TO_GROUNDED_SAM = '/home/isacc/Grounded-Segment-Anything'
 
 class TFInterface:
     def __init__(self):
-        self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
-        self.listener = tf2_ros.TransformListener(self.tfBuffer)
-        self.broadcaster = tf2_ros.TransformBroadcaster()
+        if ROSPY_IMPORTED:
+            self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
+            self.listener = tf2_ros.TransformListener(self.tfBuffer)
+            self.broadcaster = tf2_ros.TransformBroadcaster()
+        else:
+            self.tfBuffer = None
+            self.listener = None
+            self.broadcaster = None
         time.sleep(1.0)
 
     def updateTF(self, source_frame, target_frame, pose):
+
+        if not ROSPY_IMPORTED:
+            return
 
         t = TransformStamped()
 
@@ -66,6 +77,8 @@ class TFInterface:
         self.broadcaster.sendTransform(t)
 
     def get_frame_to_frame_transform(self, camera_info_data, frame_A = "base_link", target_frame = "camera_color_optical_frame"):
+        if not ROSPY_IMPORTED:
+            return None
         stamp = camera_info_data.header.stamp
         try:
             transform = self.tfBuffer.lookup_transform(
@@ -152,27 +165,39 @@ class HandlePerception(TFInterface):
         self.turned_on = False
         self.handle_type = None # "white fridge door" or "microwave"
         self.num_perception_samples = num_perception_samples
-        self.bridge = CvBridge()
 
-        self.color_image_sub = message_filters.Subscriber(
-            '/camera/color/image_raw', Image)
-        self.camera_info_sub = message_filters.Subscriber(
-            '/camera/color/camera_info', CameraInfo)
-        self.depth_image_sub = message_filters.Subscriber(
-            '/camera/aligned_depth_to_color/image_raw', Image)
-        
-        self.handle_points_pub = rospy.Publisher("/handle_points", Marker, queue_size=1)
-        self.handle_center_pub = rospy.Publisher("/handle_center", Marker, queue_size=1)
+        if ROSPY_IMPORTED:
+            self.bridge = CvBridge()
 
-        self.handle_pose_publisher = rospy.Publisher("/handle_pose", Pose, queue_size=10)
-        self.hinge_pose_publisher = rospy.Publisher("/hinge_pose", Pose, queue_size=10)
-        self.button_pose_publisher = rospy.Publisher("/button_pose", Pose, queue_size=10)
+            self.color_image_sub = message_filters.Subscriber(
+                '/camera/color/image_raw', Image)
+            self.camera_info_sub = message_filters.Subscriber(
+                '/camera/color/camera_info', CameraInfo)
+            self.depth_image_sub = message_filters.Subscriber(
+                '/camera/aligned_depth_to_color/image_raw', Image)
 
-        ts = message_filters.TimeSynchronizer(
-            [self.color_image_sub,
-             self.camera_info_sub,
-             self.depth_image_sub], 1)
-        ts.registerCallback(self.rgbdCallback)
+            self.handle_points_pub = rospy.Publisher("/handle_points", Marker, queue_size=1)
+            self.handle_center_pub = rospy.Publisher("/handle_center", Marker, queue_size=1)
+
+            self.handle_pose_publisher = rospy.Publisher("/handle_pose", Pose, queue_size=10)
+            self.hinge_pose_publisher = rospy.Publisher("/hinge_pose", Pose, queue_size=10)
+            self.button_pose_publisher = rospy.Publisher("/button_pose", Pose, queue_size=10)
+
+            ts = message_filters.TimeSynchronizer(
+                [self.color_image_sub,
+                 self.camera_info_sub,
+                 self.depth_image_sub], 1)
+            ts.registerCallback(self.rgbdCallback)
+        else:
+            self.bridge = None
+            self.color_image_sub = None
+            self.camera_info_sub = None
+            self.depth_image_sub = None
+            self.handle_points_pub = None
+            self.handle_center_pub = None
+            self.handle_pose_publisher = None
+            self.hinge_pose_publisher = None
+            self.button_pose_publisher = None
 
         super().__init__()
 
@@ -507,7 +532,10 @@ class HandlePerception(TFInterface):
 
     def update_handle_pose(self, handle_pose_mat):
 
-        position, orientation = self.matrix_to_pose(handle_pose_mat)        
+        if not ROSPY_IMPORTED:
+            return
+
+        position, orientation = self.matrix_to_pose(handle_pose_mat)
         pose_msg = Pose()
         pose_msg.position.x = position[0]
         pose_msg.position.y = position[1]
@@ -520,7 +548,10 @@ class HandlePerception(TFInterface):
 
     def update_button_pose(self, button_pose_mat):
 
-        position, orientation = self.matrix_to_pose(button_pose_mat)        
+        if not ROSPY_IMPORTED:
+            return
+
+        position, orientation = self.matrix_to_pose(button_pose_mat)
         pose_msg = Pose()
         pose_msg.position.x = position[0]
         pose_msg.position.y = position[1]
@@ -533,7 +564,10 @@ class HandlePerception(TFInterface):
 
     def update_hinge_pose(self, hinge_pose_mat):
 
-        position, orientation = self.matrix_to_pose(hinge_pose_mat)        
+        if not ROSPY_IMPORTED:
+            return
+
+        position, orientation = self.matrix_to_pose(hinge_pose_mat)
         pose_msg = Pose()
         pose_msg.position.x = position[0]
         pose_msg.position.y = position[1]
@@ -557,6 +591,9 @@ class HandlePerception(TFInterface):
         return mask
     
     def visualizeHandle(self, points):
+
+        if not ROSPY_IMPORTED:
+            return
 
         marker = Marker()
         marker.header.frame_id = "camera_color_optical_frame"  # IMPORTANT: match your camera TF
@@ -596,6 +633,9 @@ class HandlePerception(TFInterface):
         First point is the center (green, larger).
         Remaining points are corners (blue, smaller).
         """
+
+        if not ROSPY_IMPORTED:
+            return
 
         # --- Center marker (green sphere) ---
         corner_marker = Marker()
@@ -669,7 +709,10 @@ class HandlePerception(TFInterface):
 
 
 if __name__ == '__main__':
-    rospy.init_node('HandlePerception')
-    handle_perception = HandlePerception()
-    handle_perception.turn_on("Start / 30 SEC button") # "white fridge door" or "microwave"
-    rospy.spin()
+    if ROSPY_IMPORTED:
+        rospy.init_node('HandlePerception')
+        handle_perception = HandlePerception()
+        handle_perception.turn_on("Start / 30 SEC button") # "white fridge door" or "microwave"
+        rospy.spin()
+    else:
+        print("ROS not available")

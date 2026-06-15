@@ -1,13 +1,18 @@
-import rospy
-from std_msgs.msg import String
+try:
+    import rospy
+    from std_msgs.msg import String
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 import tempfile
 from gtts import gTTS
 from playsound import playsound
 
 class Speak:
     def __init__(self):
-        rospy.init_node('Speak', anonymous=True)
-        rospy.Subscriber("/speak", String, self.callback, queue_size=10)
+        if ROSPY_IMPORTED:
+            rospy.init_node('Speak', anonymous=True)
+            rospy.Subscriber("/speak", String, self.callback, queue_size=10)
         print("Speak node initialized")
 
     # Speak the text
@@ -22,8 +27,11 @@ class Speak:
             playsound(voice.name)
 
 if __name__ == "__main__":
-    try:
-        Speak()
-        rospy.spin()
-    except rospy.ROSInterruptException:
-        pass
+    if ROSPY_IMPORTED:
+        try:
+            Speak()
+            rospy.spin()
+        except rospy.ROSInterruptException:
+            pass
+    else:
+        print("ROS not available")

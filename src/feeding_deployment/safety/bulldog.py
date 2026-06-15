@@ -2,7 +2,12 @@
 Runs a server-side (run on NUC) watchdog to ensure robot is not in a state of emergency stop (from the user / experimentor emergency stop button).
 '''
 
-import rospy
+try:
+    import rospy
+    from std_msgs.msg import Bool
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 import numpy as np
 import time
 from enum import Enum
@@ -16,9 +21,6 @@ import threading
 import time
 import numpy as np
 from pathlib import Path
-
-import rospy
-from std_msgs.msg import Bool
 
 from feeding_deployment.control.robot_controller.arm_interface import ArmInterface, ArmManager, NUC_HOSTNAME, ARM_RPC_PORT, RPC_AUTHKEY
 
@@ -43,15 +45,24 @@ class BullDog:
         self._arm_interface = self.manager.ArmInterface()
 
         queue_size = 1000
-        self.user_emergency_stop_sub = rospy.Subscriber('/user_estop', Bool, self.userEmergencyStopCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        if ROSPY_IMPORTED:
+            self.user_emergency_stop_sub = rospy.Subscriber('/user_estop', Bool, self.userEmergencyStopCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        else:
+            self.user_emergency_stop_sub = None
         self.user_emergency_stop_timestamps = PeekableQueue()
         self.user_emergency_stop_pressed = False
 
-        self.experimentor_emergency_stop_sub = rospy.Subscriber('/experimentor_estop', Bool, self.experimentorEmergencyStopCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        if ROSPY_IMPORTED:
+            self.experimentor_emergency_stop_sub = rospy.Subscriber('/experimentor_estop', Bool, self.experimentorEmergencyStopCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        else:
+            self.experimentor_emergency_stop_sub = None
         self.experimentor_emergency_stop_timestamps = PeekableQueue()
         self.experimentor_emergency_stop_pressed = False
 
-        self.bulldog_status_pub = rospy.Publisher('/bulldog_status', Bool, queue_size=1)
+        if ROSPY_IMPORTED:
+            self.bulldog_status_pub = rospy.Publisher('/bulldog_status', Bool, queue_size=1)
+        else:
+            self.bulldog_status_pub = None
 
         # Path is hardcoded because emprise uses two machines, 
         # isacc for compute and nuc for robot control, 
@@ -118,9 +129,10 @@ class BullDog:
             queue_size = _queue.qsize()
             if queue_size < _threshold:
                 print(f"Frequency: {queue_size} for {_anomaly}")
-                rospy.loginfo(f"Frequency: {queue_size} for {_anomaly}")
+                if ROSPY_IMPORTED:
+                    rospy.loginfo(f"Frequency: {queue_size} for {_anomaly}")
                 anomaly = _anomaly
-                break   
+                break
             frequencies.append(queue_size)
 
         if self.second_counter == BULLDOG_RUN_FREQUENCY:
@@ -132,22 +144,27 @@ class BullDog:
                                     (self.experimentor_emergency_stop_pressed, AnomalyStatus.EXPERIMENTOR_ESTOP_PRESSED)]:
             if _unexpected:
                 print(f"Unexpected: {_anomaly}")
-                rospy.loginfo(f"Unexpected: {_anomaly}")
+                if ROSPY_IMPORTED:
+                    rospy.loginfo(f"Unexpected: {_anomaly}")
                 anomaly = _anomaly
                 break
 
         if anomaly != AnomalyStatus.NO_ANOMALY:
             self._arm_interface.emergency_stop()
             print(f"AnomalyStatus detected: {anomaly}")
-            rospy.loginfo(f"AnomalyStatus detected: {anomaly}")
+            if ROSPY_IMPORTED:
+                rospy.loginfo(f"AnomalyStatus detected: {anomaly}")
             self.write_to_remote(f"Anomaly Detected: {AnomalyStatus.get_error_message(anomaly)}")
             # with open(self.execution_log_path, 'a') as f:
-                # f.write(f"Anomaly Detected: {AnomalyStatus.get_error_message(anomaly)}\n") 
+                # f.write(f"Anomaly Detected: {AnomalyStatus.get_error_message(anomaly)}\n")
 
-        self.bulldog_status_pub.publish(Bool(data=anomaly == AnomalyStatus.NO_ANOMALY))
+        if ROSPY_IMPORTED:
+            self.bulldog_status_pub.publish(Bool(data=anomaly == AnomalyStatus.NO_ANOMALY))
         return anomaly
     
     def run(self):
+        if not ROSPY_IMPORTED:
+            return
         while not rospy.is_shutdown():
             start_time = time.time()
             status = self.check_status()
@@ -159,8 +176,11 @@ class BullDog:
 
 if __name__ == '__main__':
 
-    rospy.init_node('BullDog', anonymous=True)
-    bulldog = BullDog()
-    
-    bulldog.run()
+    if ROSPY_IMPORTED:
+        rospy.init_node('BullDog', anonymous=True)
+        bulldog = BullDog()
+
+        bulldog.run()
+    else:
+        print("ROS not available")
     

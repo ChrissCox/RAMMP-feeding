@@ -9,7 +9,16 @@ It validates the following:
 If any of the above is not true, the watchdog will return the corresponding AnomalyStatus.
 '''
 
-import rospy
+try:
+    import rospy
+    from sensor_msgs.msg import CameraInfo
+    from geometry_msgs.msg import WrenchStamped
+    from std_msgs.msg import Bool
+    from netft_rdt_driver.srv import String_cmd
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
+
 import numpy as np
 import time
 from enum import Enum
@@ -17,18 +26,10 @@ import queue
 import signal
 import sys
 
-from sensor_msgs.msg import CameraInfo
-from geometry_msgs.msg import WrenchStamped
-from std_msgs.msg import Bool
-
 import threading
 import time
 import numpy as np
 from pathlib import Path
-
-import rospy
-from std_msgs.msg import Bool
-from netft_rdt_driver.srv import String_cmd
 
 from feeding_deployment.control.robot_controller.arm_interface import ArmInterface, ArmManager, NUC_HOSTNAME, ARM_RPC_PORT, RPC_AUTHKEY
 
@@ -61,31 +62,47 @@ class WatchDog:
         # time.sleep(2.0) # wait for bias to complete
 
         queue_size = 1000
-        self.camera_info_sub = rospy.Subscriber("/camera/color/camera_info", CameraInfo, self.cameraCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        if ROSPY_IMPORTED:
+            self.camera_info_sub = rospy.Subscriber("/camera/color/camera_info", CameraInfo, self.cameraCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        else:
+            self.camera_info_sub = None
         self.camera_timestamps = PeekableQueue()
 
-        self.camera_unexpected_sub = rospy.Subscriber("/head_perception/unexpected", Bool, self.cameraUnexpectedCallback, queue_size = queue_size, buff_size = 65536*queue_size)
-        self.camera_unexpected = False 
-        
+        if ROSPY_IMPORTED:
+            self.camera_unexpected_sub = rospy.Subscriber("/head_perception/unexpected", Bool, self.cameraUnexpectedCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        else:
+            self.camera_unexpected_sub = None
+        self.camera_unexpected = False
+
         # self.ft_sub = rospy.Subscriber('/forque/forqueSensor', WrenchStamped, self.ftCallback, queue_size = queue_size, buff_size = 65536*queue_size)
         # self.ft_timestamps = PeekableQueue()
         # self.ft_unexpected = False
 
-        self.collision_free_sub = rospy.Subscriber('/collision_free', Bool, self.collisionFreeCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        if ROSPY_IMPORTED:
+            self.collision_free_sub = rospy.Subscriber('/collision_free', Bool, self.collisionFreeCallback, queue_size = queue_size, buff_size = 65536*queue_size)
+        else:
+            self.collision_free_sub = None
         self.collision_free_timestamps = PeekableQueue()
         self.collision_free_unexpected = False
 
-        self.watchdog_status_pub = rospy.Publisher("/watchdog_status", Bool, queue_size=1)
+        if ROSPY_IMPORTED:
+            self.watchdog_status_pub = rospy.Publisher("/watchdog_status", Bool, queue_size=1)
+        else:
+            self.watchdog_status_pub = None
 
         self.execution_log_path = Path(__file__).parent.parent / "integration" / "log" / "execution_log.txt"
 
-        self.disable_collision_sensor_pub = rospy.Publisher("/disable_collision_sensor", Bool, queue_size=1)
+        if ROSPY_IMPORTED:
+            self.disable_collision_sensor_pub = rospy.Publisher("/disable_collision_sensor", Bool, queue_size=1)
+        else:
+            self.disable_collision_sensor_pub = None
 
         self.second_counter = 0
         time.sleep(5.0) # Wait for all queues to fill up / collision monitor to start
-        
+
         # make sure collision is enabled
-        self.disable_collision_sensor_pub.publish(Bool(data=False))
+        if ROSPY_IMPORTED:
+            self.disable_collision_sensor_pub.publish(Bool(data=False))
         print("Initialized.")
 
     def cameraCallback(self, msg):
@@ -125,9 +142,10 @@ class WatchDog:
             queue_size = _queue.qsize()
             if queue_size < _threshold:
                 print(f"Frequency: {queue_size} for {_anomaly}")
-                rospy.loginfo(f"Frequency: {queue_size} for {_anomaly}")
+                if ROSPY_IMPORTED:
+                    rospy.loginfo(f"Frequency: {queue_size} for {_anomaly}")
                 anomaly = _anomaly
-                break   
+                break
             frequencies.append(queue_size)
 
         if self.second_counter == WATCHDOG_RUN_FREQUENCY:
@@ -142,21 +160,26 @@ class WatchDog:
                                     (self.collision_free_unexpected, AnomalyStatus.COLLISION_FREE_UNEXPECTED)]:
             if _unexpected:
                 print(f"Unexpected: {_anomaly}")
-                rospy.loginfo(f"Unexpected: {_anomaly}")
+                if ROSPY_IMPORTED:
+                    rospy.loginfo(f"Unexpected: {_anomaly}")
                 anomaly = _anomaly
                 break
 
         if anomaly != AnomalyStatus.NO_ANOMALY:
             self._arm_interface.emergency_stop()
             print(f"AnomalyStatus detected: {anomaly}")
-            rospy.loginfo(f"AnomalyStatus detected: {anomaly}")
+            if ROSPY_IMPORTED:
+                rospy.loginfo(f"AnomalyStatus detected: {anomaly}")
             with open(self.execution_log_path, 'a') as f:
-                f.write(f"Anomaly Detected: {AnomalyStatus.get_error_message(anomaly)}\n") 
+                f.write(f"Anomaly Detected: {AnomalyStatus.get_error_message(anomaly)}\n")
 
-        self.watchdog_status_pub.publish(Bool(data=anomaly == AnomalyStatus.NO_ANOMALY))
+        if ROSPY_IMPORTED:
+            self.watchdog_status_pub.publish(Bool(data=anomaly == AnomalyStatus.NO_ANOMALY))
         return anomaly
     
     def run(self):
+        if not ROSPY_IMPORTED:
+            return
         while not rospy.is_shutdown():
             start_time = time.time()
             status = self.check_status()
@@ -168,8 +191,11 @@ class WatchDog:
 
 if __name__ == '__main__':
 
-    rospy.init_node('WatchDog', anonymous=True)
-    
-    watchdog = WatchDog()
-    watchdog.run()
+    if ROSPY_IMPORTED:
+        rospy.init_node('WatchDog', anonymous=True)
+
+        watchdog = WatchDog()
+        watchdog.run()
+    else:
+        print("ROS not available")
     

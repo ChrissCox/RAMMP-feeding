@@ -7,17 +7,22 @@ from types import SimpleNamespace
 
 import cv2
 import argparse
-import message_filters
 import numpy as np
-import rospy
-import tf2_ros
-from cv_bridge import CvBridge, CvBridgeError
-from geometry_msgs.msg import Point, TransformStamped, WrenchStamped
 from scipy.spatial.transform import Rotation
-from sensor_msgs import point_cloud2
-from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
-from std_msgs.msg import Bool, Float64, Float64MultiArray, String
-from visualization_msgs.msg import Marker, MarkerArray
+
+try:
+    import rospy
+    import message_filters
+    import tf2_ros
+    from cv_bridge import CvBridge, CvBridgeError
+    from geometry_msgs.msg import Point, TransformStamped, WrenchStamped
+    from sensor_msgs import point_cloud2
+    from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
+    from std_msgs.msg import Bool, Float64, Float64MultiArray, String
+    from visualization_msgs.msg import Marker, MarkerArray
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 
 from feeding_deployment.perception.head_perception.deca_perception import (
     HeadPerception,
@@ -36,59 +41,70 @@ class HeadPerceptionROSWrapper:
         self.camera_info_data = None
         self.camera_depth_data = None
 
-        self.bridge = CvBridge()
-
-        # Head Pose Visualisation
-        self.voxel_publisher = rospy.Publisher(
-            "/head_perception/voxels/marker_array", MarkerArray, queue_size=10
-        )
-
-        self.tool_publisher = rospy.Publisher(
-            "/head_perception/tool/marker_array", MarkerArray, queue_size=10
-        )
-
-        self.noisy_reading_publisher = rospy.Publisher(
-            "/head_perception/unexpected", Bool, queue_size=10
-        )
-
         self.tf_buffer_lock = Lock()
-        self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
-        self.listener = tf2_ros.TransformListener(self.tfBuffer)
-
-        self.broadcaster = tf2_ros.TransformBroadcaster()
-
-        queue_size = 1000
-        self.color_image_sub = message_filters.Subscriber(
-            "/camera/color/image_raw",
-            Image,
-            queue_size=queue_size,
-            buff_size=65536 * queue_size,
-        )
-        self.camera_info_sub = message_filters.Subscriber(
-            "/camera/color/camera_info",
-            CameraInfo,
-            queue_size=queue_size,
-            buff_size=65536 * queue_size,
-        )
-        self.depth_image_sub = message_filters.Subscriber(
-            "/camera/aligned_depth_to_color/image_raw",
-            Image,
-            queue_size=queue_size,
-            buff_size=65536 * queue_size,
-        )
-        ts_top = message_filters.TimeSynchronizer(
-            [self.color_image_sub, self.camera_info_sub, self.depth_image_sub],
-            queue_size=queue_size,
-        )
-        ts_top.registerCallback(self.rgbdCallback)
-        ts_top.enable_reset = True
-
         self.filter_noisy_readings = False
-        self.filter_noisy_readings_sub = rospy.Subscriber(
-            "/head_perception/set_filter_noisy_readings", Bool, self.setFilterNoisyReadingsCallback, queue_size=1
-        )
-    
-        time.sleep(2.0) # sleep until all subscribers are registered
+
+        if ROSPY_IMPORTED:
+            self.bridge = CvBridge()
+
+            # Head Pose Visualisation
+            self.voxel_publisher = rospy.Publisher(
+                "/head_perception/voxels/marker_array", MarkerArray, queue_size=10
+            )
+
+            self.tool_publisher = rospy.Publisher(
+                "/head_perception/tool/marker_array", MarkerArray, queue_size=10
+            )
+
+            self.noisy_reading_publisher = rospy.Publisher(
+                "/head_perception/unexpected", Bool, queue_size=10
+            )
+
+            self.tfBuffer = tf2_ros.Buffer()  # Using default cache time of 10 secs
+            self.listener = tf2_ros.TransformListener(self.tfBuffer)
+
+            self.broadcaster = tf2_ros.TransformBroadcaster()
+
+            queue_size = 1000
+            self.color_image_sub = message_filters.Subscriber(
+                "/camera/color/image_raw",
+                Image,
+                queue_size=queue_size,
+                buff_size=65536 * queue_size,
+            )
+            self.camera_info_sub = message_filters.Subscriber(
+                "/camera/color/camera_info",
+                CameraInfo,
+                queue_size=queue_size,
+                buff_size=65536 * queue_size,
+            )
+            self.depth_image_sub = message_filters.Subscriber(
+                "/camera/aligned_depth_to_color/image_raw",
+                Image,
+                queue_size=queue_size,
+                buff_size=65536 * queue_size,
+            )
+            ts_top = message_filters.TimeSynchronizer(
+                [self.color_image_sub, self.camera_info_sub, self.depth_image_sub],
+                queue_size=queue_size,
+            )
+            ts_top.registerCallback(self.rgbdCallback)
+            ts_top.enable_reset = True
+
+            self.filter_noisy_readings_sub = rospy.Subscriber(
+                "/head_perception/set_filter_noisy_readings", Bool, self.setFilterNoisyReadingsCallback, queue_size=1
+            )
+
+            time.sleep(2.0) # sleep until all subscribers are registered
+        else:
+            self.bridge = None
+            self.voxel_publisher = None
+            self.tool_publisher = None
+            self.noisy_reading_publisher = None
+            self.tfBuffer = None
+            self.listener = None
+            self.broadcaster = None
+            self.filter_noisy_readings_sub = None
 
     def setFilterNoisyReadingsCallback(self, msg):
         self.filter_noisy_readings = msg.data
@@ -119,6 +135,8 @@ class HeadPerceptionROSWrapper:
             )
 
     def get_base_to_camera_transform(self, camera_info_data):
+        if not ROSPY_IMPORTED:
+            return None
         target_frame = "camera_color_optical_frame"
         stamp = camera_info_data.header.stamp
         try:
@@ -218,6 +236,9 @@ class HeadPerceptionROSWrapper:
 
         # return #do nothing to surpress warnings with rosbags
 
+        if not ROSPY_IMPORTED:
+            return
+
         t = TransformStamped()
 
         t.header.stamp = rospy.Time.now()
@@ -239,6 +260,9 @@ class HeadPerceptionROSWrapper:
     def visualizeToolTipTarget(self, pose):
 
         # pose = self.base_to_camera @ pose
+
+        if not ROSPY_IMPORTED:
+            return
 
         markerArray = MarkerArray()
 
@@ -293,6 +317,9 @@ class HeadPerceptionROSWrapper:
 
         # print(voxels)
 
+        if not ROSPY_IMPORTED:
+            return
+
         markerArray = MarkerArray()
 
         marker = Marker()
@@ -329,6 +356,9 @@ class HeadPerceptionROSWrapper:
 
     def save_tool_tip_transform(self, tool):
 
+        if not ROSPY_IMPORTED:
+            return
+
         rate = rospy.Rate(1000.0)
         while not rospy.is_shutdown():
             try:
@@ -354,24 +384,27 @@ class HeadPerceptionROSWrapper:
         self.head_perception.set_tool(tool)
 
 if __name__ == "__main__":
-    
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--record_goal_pose", action="store_true")
-    parser.add_argument("--tool", type=str, default="fork")
-    parser.add_argument("--set_tool_tip_transform", action="store_true")
-    parser.add_argument("--visualize", action="store_true")
 
-    args = parser.parse_args()
+    if ROSPY_IMPORTED:
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--record_goal_pose", action="store_true")
+        parser.add_argument("--tool", type=str, default="fork")
+        parser.add_argument("--set_tool_tip_transform", action="store_true")
+        parser.add_argument("--visualize", action="store_true")
 
-    rospy.init_node("head_perception", anonymous=True)
+        args = parser.parse_args()
 
-    head_perception = HeadPerception(record_goal_pose=args.record_goal_pose)
-    head_perception_ros_wrapper = HeadPerceptionROSWrapper(head_perception)
-    time.sleep(2.0)  # let the buffers fill up
+        rospy.init_node("head_perception", anonymous=True)
 
-    if args.set_tool_tip_transform:
-        head_perception_ros_wrapper.save_tool_tip_transform(args.tool)
-    head_perception_ros_wrapper.set_tool(args.tool)
-    while not rospy.is_shutdown():
-        head_perception_ros_wrapper.run_head_perception(visualize=args.visualize)
-        # rospy.sleep(0.1)
+        head_perception = HeadPerception(record_goal_pose=args.record_goal_pose)
+        head_perception_ros_wrapper = HeadPerceptionROSWrapper(head_perception)
+        time.sleep(2.0)  # let the buffers fill up
+
+        if args.set_tool_tip_transform:
+            head_perception_ros_wrapper.save_tool_tip_transform(args.tool)
+        head_perception_ros_wrapper.set_tool(args.tool)
+        while not rospy.is_shutdown():
+            head_perception_ros_wrapper.run_head_perception(visualize=args.visualize)
+            # rospy.sleep(0.1)
+    else:
+        print("ROS not available")

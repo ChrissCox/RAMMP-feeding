@@ -1,6 +1,10 @@
 import sys
 import os
-import rospy
+try:
+    import rospy
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 import imageio
 import time
 import pickle
@@ -8,7 +12,8 @@ import argparse
 import cv2
 
 if __name__ == "__main__":
-    rospy.init_node('visualize_gesture_data', anonymous=True)
+    if ROSPY_IMPORTED:
+        rospy.init_node('visualize_gesture_data', anonymous=True)
 
     parser = argparse.ArgumentParser(description='Visualize gesture data')
     parser.add_argument('--path', type=str, help='Path to the gesture datapoint')

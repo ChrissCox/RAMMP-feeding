@@ -1,6 +1,10 @@
 
-import rospy
-from geometry_msgs.msg import WrenchStamped
+try:
+    import rospy
+    from geometry_msgs.msg import WrenchStamped
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 import numpy as np
 
 def ft_callback(msg):
@@ -13,8 +17,11 @@ def ft_callback(msg):
         print("Bite detected with down torque: ", down_torque)
 
 if __name__ == '__main__':
-    rospy.init_node('check_ft_readings')
-    
-    np.set_printoptions(precision=2, suppress=True)
-    ft_sensor_sub = rospy.Subscriber('/forque/forqueSensor', WrenchStamped, ft_callback)
-    rospy.spin()
+    if ROSPY_IMPORTED:
+        rospy.init_node('check_ft_readings')
+
+        np.set_printoptions(precision=2, suppress=True)
+        ft_sensor_sub = rospy.Subscriber('/forque/forqueSensor', WrenchStamped, ft_callback)
+        rospy.spin()
+    else:
+        print("ROS not available")

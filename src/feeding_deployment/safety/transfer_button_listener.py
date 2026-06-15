@@ -3,19 +3,28 @@ import time
 import argparse
 import pyaudio
 
-import rospy
-from std_msgs.msg import Bool
+try:
+    import rospy
+    from std_msgs.msg import Bool
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 
-from feeding_deployment.safety.button import Button 
+from feeding_deployment.safety.button import Button
 BUTTON_CHECK_FREQUENCY = 100
 
 class TransferButtonListener:
     def __init__(self, button_id: int):
 
         self.button = Button(button_id)
-        self.button_pub = rospy.Publisher("/transfer_button", Bool, queue_size=1)
+        if ROSPY_IMPORTED:
+            self.button_pub = rospy.Publisher("/transfer_button", Bool, queue_size=1)
+        else:
+            self.button_pub = None
 
     def run(self):
+        if not ROSPY_IMPORTED:
+            return
         while not rospy.is_shutdown():
             start_time = time.time()
             button_pressed = self.button.check()
@@ -44,6 +53,9 @@ if __name__ == "__main__":
                 print(f"Device {i}: {device_info['name']}")
         raise ValueError("Please provide the input device index")
     
-    rospy.init_node("transfer_button_listener")
-    estop_publisher = TransferButtonListener(button_id=args.button_id)
-    estop_publisher.run()
+    if ROSPY_IMPORTED:
+        rospy.init_node("transfer_button_listener")
+        estop_publisher = TransferButtonListener(button_id=args.button_id)
+        estop_publisher.run()
+    else:
+        print("ROS not available")

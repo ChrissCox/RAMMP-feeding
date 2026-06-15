@@ -6,9 +6,13 @@ import threading
 import time
 import numpy as np
 
-import rospy
-from sensor_msgs.msg import JointState
-from geometry_msgs.msg import Pose
+try:
+    import rospy
+    from sensor_msgs.msg import JointState
+    from geometry_msgs.msg import Pose
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 
 from feeding_deployment.control.robot_controller.arm_interface import ArmInterface, ArmManager, NUC_HOSTNAME, ARM_RPC_PORT, RPC_AUTHKEY
 
@@ -26,10 +30,17 @@ class JointStatesPublisher:
         self._arm_interface = self.manager.ArmInterface()
 
         # create joint/cartesian states publishers
-        self.joint_states_pub = rospy.Publisher("/robot_joint_states", JointState, queue_size=10)
-        self.cartesian_states_pub = rospy.Publisher("/robot_cartesian_state", Pose, queue_size=10)
+        if ROSPY_IMPORTED:
+            self.joint_states_pub = rospy.Publisher("/robot_joint_states", JointState, queue_size=10)
+            self.cartesian_states_pub = rospy.Publisher("/robot_cartesian_state", Pose, queue_size=10)
+        else:
+            self.joint_states_pub = None
+            self.cartesian_states_pub = None
 
     def publish_joint_states(self):
+
+        if not ROSPY_IMPORTED:
+            return
 
         try:
             current_state = self._arm_interface.get_state()
@@ -70,11 +81,16 @@ class JointStatesPublisher:
         self.cartesian_states_pub.publish(cartesian_state_msg) 
 
     def run(self):
+        if not ROSPY_IMPORTED:
+            return
         while not rospy.is_shutdown():
             self.publish_joint_states()
 
 if __name__ == "__main__":
 
-    rospy.init_node("joint_states_publisher", anonymous=True)
-    joint_states_publisher = JointStatesPublisher()
-    joint_states_publisher.run()
+    if ROSPY_IMPORTED:
+        rospy.init_node("joint_states_publisher", anonymous=True)
+        joint_states_publisher = JointStatesPublisher()
+        joint_states_publisher.run()
+    else:
+        print("ROS not available")

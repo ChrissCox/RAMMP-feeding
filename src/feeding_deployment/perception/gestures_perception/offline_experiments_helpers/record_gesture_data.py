@@ -1,6 +1,10 @@
 import sys
 import os
-import rospy
+try:
+    import rospy
+    ROSPY_IMPORTED = True
+except ModuleNotFoundError:
+    ROSPY_IMPORTED = False
 import imageio
 import time
 from pynput import keyboard
@@ -61,26 +65,29 @@ def record_example(camera, command, example_type, index):
     print(f"Saved {example_type} example {index}")
 
 if __name__ == "__main__":
-    rospy.init_node('record_gesture_data', anonymous=True)
-    
-    camera = RealSenseROS()
+    if ROSPY_IMPORTED:
+        rospy.init_node('record_gesture_data', anonymous=True)
 
-    command = input("What gesture do you want to create a detector for? ").strip().replace(" ", "_")
-    os.makedirs(f"gesture_data/{command}", exist_ok=True)
-    os.makedirs(f"gesture_data/{command}/positive_examples", exist_ok=True)
-    os.makedirs(f"gesture_data/{command}/negative_examples", exist_ok=True)
+        camera = RealSenseROS()
 
-    header, color_data, info_data, depth_data = camera.get_camera_data()
-    frame_height, frame_width, _ = color_data.shape
+        command = input("What gesture do you want to create a detector for? ").strip().replace(" ", "_")
+        os.makedirs(f"gesture_data/{command}", exist_ok=True)
+        os.makedirs(f"gesture_data/{command}/positive_examples", exist_ok=True)
+        os.makedirs(f"gesture_data/{command}/negative_examples", exist_ok=True)
 
-    # Record 5 positive examples
-    print(" -- Record positive examples --")
-    for i in range(5):
-        input(f"Press enter to record positive example {i}")
-        record_example(camera, command, "positive", i)
+        header, color_data, info_data, depth_data = camera.get_camera_data()
+        frame_height, frame_width, _ = color_data.shape
 
-    # Record 5 negative examples
-    print(" -- Record negative examples --")
-    for i in range(5):
-        input(f"Press enter to record negative example {i}")
-        record_example(camera, command, "negative", i)
+        # Record 5 positive examples
+        print(" -- Record positive examples --")
+        for i in range(5):
+            input(f"Press enter to record positive example {i}")
+            record_example(camera, command, "positive", i)
+
+        # Record 5 negative examples
+        print(" -- Record negative examples --")
+        for i in range(5):
+            input(f"Press enter to record negative example {i}")
+            record_example(camera, command, "negative", i)
+    else:
+        print("ROS not available")
