@@ -1,47 +1,125 @@
 [build-system]
-requires = ["setuptools", "setuptools-scm"]
+requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "feeding_deployment"
 version = "0.1.0"
-description = "Code for 2024 EmPRISE lab feeding deployment."
+description = "EmPRISE lab feeding/drinking deployment stack (Jetson Orin, no-ROS)."
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "BSD-3-Clause" }
+authors = [{ name = "EmPRISE Lab, Cornell University" }]
+
+# Core = what the package needs to import and to run the no-hardware/no-ROS smoke
+# surface. The top-level package __init__ is empty, so this is deliberately small.
+# numpy/scipy/pyyaml are ubiquitous; openai+matplotlib are cross-cutting (transparency,
+# perception, flair, preference_learning); multiprocess is the BaseManager RPC that
+# replaces ROS for arm (and, per step 3, safety) transport -- it is the `multiprocess`
+# PyPI fork, NOT stdlib multiprocessing.
 dependencies = [
-   "openai",
-   "matplotlib",
-   "numpy",
+    "numpy",
+    "scipy",
+    "pyyaml",
+    "openai",
+    "matplotlib",
+    "multiprocess",
 ]
+
+# ----------------------------------------------------------------------------------
+# Jetson / PyTorch note (applies to the `perception` and `flair` extras below):
+#   torch, torchvision and (CUDA) OpenCV must come from the environment, NOT pip:
+#   on the Jetson Orin they ship as JetPack/NVIDIA wheels built for L4T r36.4 /
+#   CUDA 12.6 / sm_87. Create the venv with `python3 -m venv --system-site-packages`
+#   so it inherits them; pip will then treat them as satisfied and not pull a
+#   CPU/x86 build. On an x86 dev box, `pip install torch torchvision` first.
+#   These libs are therefore intentionally absent from every extra.
+# ----------------------------------------------------------------------------------
 
 [project.optional-dependencies]
-robot = [
-   "pybullet_helpers@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=pybullet-helpers",
-   "relational_structs@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=relational-structs",
-   "prpl-utils@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=prpl-utils",
-   "tomsutils@git+https://github.com/tomsilver/toms-utils.git",
-   "pyaudio",
-   "imageio[ffmpeg]",
-   "pin",
-   "ruckig",
-   "opencv-python",
-   "multiprocess",
-   "scikit-learn",
-   "paramiko",
-   "pyyaml",
-   "rospkg",
-   "catkin_pkg",
-   "empy",
-   "defusedxml",
-   "serial",
-   "twisted",
-   "pyOpenSSL",
-   "autobahn",
-   "tornado",
-   "pymongo",
+
+# Headless pybullet simulator + planning visualisation. No hardware, no GPU.
+# This is the smoke-test surface (build a scene from wheelchair.yaml):
+#   pip install -e ".[sim,dev]"
+sim = [
+    "pybullet",
+    "pybullet_helpers@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=pybullet-helpers",
+    "imageio[ffmpeg]",
 ]
 
-develop = [
+# Full on-robot runtime: planning stack + low-level control + physical device I/O.
+# Includes the simulator. Excludes the heavy FLAIR DL stack (see `flair`) and the
+# perception DECA stack (see `perception`) so each can be installed independently.
+robot = [
+    "feeding_deployment[sim]",
+    # planning / action abstractions (actions/, integration/)
+    "relational_structs@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=relational-structs",
+    "prpl-utils@git+https://github.com/Princeton-Robot-Planning-and-Learning/prpl-mono.git#subdirectory=prpl-utils",
+    "tomsutils@git+https://github.com/tomsilver/toms-utils.git",
+    "gymnasium",
+    # low-level control
+    "pin",       # pinocchio rigid-body dynamics (`import pinocchio as pin`)
+    "ruckig",    # online trajectory generation (compliant_controller)
+    "opencv-python",  # cv2: control/checking, interfaces, utils, misc. On Jetson prefer JetPack OpenCV.
+    # physical device I/O (deployed robot only)
+    "pyserial",       # serial: perception_interface, control_led
+    "pyaudio",        # safety button / e-stop hardware
+    "paramiko",       # safety/bulldog watchdog SSH
+    "dynamixel-sdk",  # Dynamixel servo SDK (misc)
+    "gTTS",           # text-to-speech (misc/speak)
+    "playsound",      # audio playback (misc/speak)
+]
+
+# RealSense D435if camera driver. NOTE: the aarch64 pyrealsense2 wheel may be
+# unavailable on PyPI for the Jetson; if so, build librealsense from source (with
+# the Python binding) or install NVIDIA's package, and add udev rules on the host.
+camera = ["pyrealsense2"]
+
+# Kinova Gen3 arm. The Kortex SDK (`kortex_api`) is NOT on PyPI -- install its wheel
+# out-of-band from Kinova (and note their prebuilt wheels are typically x86_64 / older
+# Python, so the Jetson aarch64 + py3.10 path may need a source/manual install).
+# Only the compatibility pin is declared here.
+arm = ["protobuf==3.19.0"]
+
+# Head/face + point-cloud perception. The DECA model SOURCE is vendored into
+# perception/head_perception/DECA/ (not pip-installable); these are its pip deps.
+# Requires torch/torchvision from the environment (see Jetson note above).
+perception = [
+    "scikit-image",
+    "yacs",
+    "kornia",
+    "open3d",
+    "face-alignment",
+    "pillow",
+    "tqdm",
+    "scikit-learn",   # attachment_perception
+    "opencv-python",
+]
+
+# FLAIR food-acquisition skill library (actions/flair/). Heavy DL stack.
+# Requires torch/torchvision from the environment (see Jetson note above).
+# The GroundingDINO / Segment-Anything / Depth-Anything models are import-guarded in
+# inference_class.py and load from local source clones -- install those separately.
+flair = [
+    "pytorch-lightning",
+    "segmentation-models-pytorch",
+    "scikit-learn",
+    "requests",
+    "opencv-python",
+]
+
+# Convenience union of all runtime extras (robot already pulls sim). Excludes dev.
+# NB: preference_learning needs no extra -- its only deps (numpy/matplotlib/openai)
+# are already core.
+all = [
+    "feeding_deployment[robot]",
+    "feeding_deployment[camera]",
+    "feeding_deployment[arm]",
+    "feeding_deployment[perception]",
+    "feeding_deployment[flair]",
+]
+
+dev = [
     "black",
     "docformatter",
     "isort",
@@ -54,8 +132,16 @@ develop = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# Bundle the simulator assets (URDF/meshes/textures) and configs so non-editable
+# wheel installs work. Editable installs (`pip install -e .`) read them in place.
 [tool.setuptools.package-data]
-pybullet_helpers = ["py.typed"]
+# Bundle every asset file verbatim -- URDFs reference meshes/textures/materials in
+# many formats and cases (.obj/.stl/.STL/.dae/.ply/.mtl/.png/.jpg/...), so enumerating
+# extensions is fragile. Grab the whole tree.
+feeding_deployment = [
+    "assets/**/*",
+    "simulation/configs/*.yaml",
+]
 
 [tool.black]
 line-length = 88
@@ -74,15 +160,33 @@ disallow_untyped_calls = true
 warn_unreachable = true
 exclude = [
     "venv/*",
-    "src/feeding_deployment/robot_controller/*",
-    "src/feeding_deployment/head_perception/*",
-    "src/feeding_deployment/integration/perception_interface.py",
+    # hardware/driver + vendored model code: not type-checked
+    "src/feeding_deployment/control/robot_controller/.*",
+    "src/feeding_deployment/perception/head_perception/.*",
+    "src/feeding_deployment/actions/flair/.*",
+    "src/feeding_deployment/interfaces/perception_interface.py",
 ]
 
 [[tool.mypy.overrides]]
 module = [
     "pybullet.*",
+    "pybullet_helpers.*",
     "pyaudio.*",
     "scipy.*",
+    "cv2.*",
+    "open3d.*",
+    "kornia.*",
+    "skimage.*",
+    "sklearn.*",
+    "ruckig.*",
+    "pinocchio.*",
+    "pyrealsense2.*",
+    "kortex_api.*",
+    "serial.*",
+    "multiprocess.*",
+    "imageio.*",
+    "gtts.*",
+    "playsound.*",
+    "dynamixel_sdk.*",
 ]
 ignore_missing_imports = true
