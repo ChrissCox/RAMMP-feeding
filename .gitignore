@@ -13,7 +13,8 @@ src/feeding_deployment/integration/log/behavior_trees
 src/feeding_deployment/integration/log/execution_log.txt
 src/feeding_deployment/integration/log/nuc_execution_log.txt
 src/feeding_deployment/perception/gestures_perception/gesture_data
-src/feeding_deployment/perception/head_perception/DECA
+# Vendor the DECA source (matches RAMMP); ignore only its large downloaded weights.
+src/feeding_deployment/perception/head_perception/DECA/data/*
 src/feeding_deployment/actions/flair/spaghetti_checkpoints
 src/feeding_deployment/assets/vention_base/vention_base.STL
 src/feeding_deployment/assets/vention_base/vention_base.mtl

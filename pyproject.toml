@@ -144,6 +144,10 @@ where = ["src"]
 feeding_deployment = [
     "assets/**/*",
     "simulation/configs/*.yaml",
+    # head-perception runtime data: tool-tip/head-point .npy config + the vendored DECA
+    # model configs (DECA code ships as packages; its non-.py configs need bundling).
+    "perception/head_perception/config/**/*",
+    "perception/head_perception/DECA/configs/**/*",
 ]
 
 [tool.black]
